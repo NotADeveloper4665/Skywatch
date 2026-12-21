@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <title>SkyWatch Radar — Live Zero-Key ADS-B Tracker</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="icon" type="image/png" href="./icon-512.png" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="./icon.svg" alt="SkyWatch Radar logo" width="32" height="32" style="border-radius:8px;object-fit:contain;" />
+        <div>
+          <div class="brand-title">SkyWatch Radar</div>
+          <div class="brand-sub" id="statusLine">Connecting to live ADS-B…</div>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <input
+          id="searchInput"
+          type="search"
+          placeholder="Search callsign, reg, hex, type…"
+          autocomplete="off"
+          aria-label="Search aircraft"
+        />
+        <select id="feedSelect" aria-label="ADS-B feed source">
+          <option value="auto">AvioADSB (Live Direct)</option>
+          <option value="readsb">Local readsb JSON</option>
+          <option value="demo">Demo Mode</option>
+        </select>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="pill" id="countPill">0 ac</span>
+        <button class="icon-btn siren-btn" id="btnDrawZone" title="Draw 4-dot alert zone" aria-label="Draw 4-dot alert zone">🚨</button>
+        <button class="icon-btn" id="btnLocate" title="Center on my location" aria-label="Locate me">◎</button>
+        <button class="icon-btn" id="btnRefresh" title="Refresh now" aria-label="Refresh">↻</button>
+        <button class="icon-btn" id="btnLayers" title="Map layers" aria-label="Map layers">◫</button>
+      </div>
+    </header>
+
+    <!-- Draw Alert Zone Banner -->
+    <div id="drawBanner" class="draw-banner hidden">
+      <span id="drawBannerText">Tap 4 points on the map to create an alert zone (0/4)</span>
+      <div style="display:flex;gap:6px;">
+        <button class="btn small danger hidden" id="btnClearZonesBanner">Clear All</button>
+        <button class="btn small" id="btnCancelDraw">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Emergency Squawk Banner (7700 / 7600 / 7500) -->
+    <div id="emgBanner" class="emg-banner hidden" role="alert">
+      <span id="emgBannerText"></span>
+      <button class="btn small danger" id="btnJumpEmg">Jump</button>
+    </div>
+
+    <!-- Main Workspace -->
+    <main class="main">
+      <!-- Map View -->
+      <section id="viewRadar" class="view active">
+        <div id="map"></div>
+        <button id="cpaPill" class="cpa-pill hidden" title="View TCAS / CPA alerts"></button>
+
+        <!-- Layer popover -->
+        <div id="layerMenu" class="popover hidden" role="menu">
+          <div class="popover-title">Base Map</div>
+          <button class="menu-item active" data-layer="dark">Dark Radar (Esri)</button>
+          <button class="menu-item" data-layer="osm">OpenStreetMap</button>
+          <button class="menu-item" data-layer="sat">Satellite (Esri)</button>
+          <div class="popover-sep"></div>
+          <div class="popover-title">Overlays</div>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleWeather" />
+            <span>RainViewer Radar</span>
+          </label>
+          <div class="radius-row" style="margin-top:-2px;">
+            <span style="font-size:10px;color:var(--muted);">Opacity</span>
+            <input type="range" id="wxOpacitySlider" min="15" max="90" step="5" value="55" />
+            <span id="wxOpacityLabel" style="font-size:10px;">55%</span>
+          </div>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleOpenAip" />
+            <span>OpenAIP Airspace &amp; NavAids</span>
+          </label>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleTowers" checked />
+            <span>Airport Towers &amp; LiveATC</span>
+          </label>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleAirspace" />
+            <span>Class B/C/D Airspace (FAA)</span>
+          </label>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleRings" checked />
+            <span>5 mi Zone + Outer Rings</span>
+          </label>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleLabels" />
+            <span>Callsign Labels</span>
+          </label>
+          <div class="popover-sep"></div>
+          <div class="popover-title">TCAS &amp; ATC Tools</div>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleCpa" checked />
+            <span>CPA Alerts</span>
+          </label>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleAtcScope" />
+            <span>ATC Scope Mode (Data Blocks)</span>
+          </label>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleApproachCones" />
+            <span>Runway Approach Cones</span>
+          </label>
+          <label class="menu-toggle">
+            <input type="checkbox" id="toggleRareCircles" checked />
+            <span>Rare Aircraft Circles</span>
+          </label>
+          <div class="popover-sep"></div>
+          <div class="popover-title">Search Radius</div>
+          <div class="radius-row">
+            <input type="range" id="radiusSlider" min="25" max="250" step="25" value="100" />
+            <span id="radiusLabel">100 nm</span>
+          </div>
+          <div class="popover-sep"></div>
+          <div class="popover-title">Optional API Keys / Local Feed</div>
+          <div class="radius-row">
+            <input type="password" id="openaipKeyInput" placeholder="OpenAIP API key (optional)" style="width:100%;font-size:11px;padding:5px 7px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+          </div>
+          <div class="radius-row">
+            <input type="url" id="readsbInput" placeholder="Local readsb aircraft.json (opt)" style="width:100%;font-size:11px;padding:5px 7px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+          </div>
+        </div>
+
+        <!-- Filter Chips -->
+        <div class="filter-bar">
+          <button class="chip active" data-filter="all">All</button>
+          <button class="chip" data-filter="mil">Military</button>
+          <button class="chip" data-filter="airliner">Airliners</button>
+          <button class="chip" data-filter="ga">GA / Props</button>
+          <button class="chip" data-filter="heli">Heli</button>
+          <button class="chip" data-filter="emg">Emergency</button>
+        </div>
+
+        <!-- Selected Aircraft Drawer -->
+        <aside id="detailCard" class="detail-card hidden" aria-live="polite">
+          <div class="detail-header">
+            <div>
+              <div class="detail-callsign" id="detCallsign">—</div>
+              <div class="detail-meta" id="detMeta">—</div>
+            </div>
+            <button class="icon-btn small" id="btnCloseDetail" aria-label="Close">✕</button>
+          </div>
+          <div class="detail-photo-wrap">
+            <img id="detPhoto" class="detail-photo hidden" alt="Aircraft photo" />
+            <div id="detPhotoFallback" class="detail-photo-fallback">No photo found yet</div>
+          </div>
+          <div class="detail-grid">
+            <div class="stat"><span>ALT</span><strong id="detAlt">—</strong></div>
+            <div class="stat"><span>SPD</span><strong id="detSpd">—</strong></div>
+            <div class="stat"><span>HDG</span><strong id="detHdg">—</strong></div>
+            <div class="stat"><span>V/S</span><strong id="detVs">—</strong></div>
+            <div class="stat"><span>SQK</span><strong id="detSqk">—</strong></div>
+            <div class="stat"><span>DIST</span><strong id="detDist">—</strong></div>
+          </div>
+          <div id="detRarity" class="rarity-badge hidden"></div>
+          <div class="detail-route" id="detRoute"></div>
+          <div class="flight-plan-bar hidden" id="detFpBar"><div class="flight-plan-fill" id="detFpFill"></div></div>
+          <div class="detail-purpose hidden" id="detPurpose"></div>
+          <div class="detail-pred-meta hidden" id="detPredMeta"></div>
+          <div class="detail-comms hidden" id="detComms"></div>
+          <a id="detWiki" class="detail-wiki hidden" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>
+          <div class="detail-actions">
+            <button class="btn" id="btnFollow">Follow on Map</button>
+          </div>
+        </aside>
+
+        <!-- Altitude Legend -->
+        <div class="legend">
+          <span><i style="background:#84cc16"></i>&lt;5k ft</span>
+          <span><i style="background:#38bdf8"></i>5–20k</span>
+          <span><i style="background:#818cf8"></i>20–35k</span>
+          <span><i style="background:#e879f9"></i>35k+</span>
+          <span><i style="background:#f59e0b"></i>MIL</span>
+          <span><i style="background:#ef4444"></i>EMG / ALERT</span>
+        </div>
+      </section>
+
+      <!-- Live List View -->
+      <section id="viewList" class="view">
+        <div class="panel-pad">
+          <div class="section-head">
+            <h2>Live Aircraft</h2>
+            <select id="sortSelect" aria-label="Sort aircraft">
+              <option value="dist">Sort: Distance</option>
+              <option value="alt">Sort: Altitude</option>
+              <option value="spd">Sort: Speed</option>
+              <option value="call">Sort: Callsign</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table class="ac-table">
+              <thead>
+                <tr>
+                  <th>Callsign</th>
+                  <th>Type</th>
+                  <th>Reg</th>
+                  <th>Alt (ft)</th>
+                  <th>Spd (kt)</th>
+                  <th>Hdg</th>
+                  <th>Dist (nm)</th>
+                  <th>Sqk</th>
+                </tr>
+              </thead>
+              <tbody id="acTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Alerts View -->
+      <section id="viewAlerts" class="view">
+        <div class="panel-pad">
+          <div class="section-head">
+            <h2>Alert Zones &amp; Triggers</h2>
+            <div style="display:flex;gap:8px;">
+              <button class="btn small primary" id="btnNewZoneAlerts">🚨 Draw 4-Dot Zone</button>
+              <button class="btn small" id="btnClearZones">Clear Zones</button>
+            </div>
+          </div>
+          <div id="alertSummary" class="metar-card" style="margin-bottom:10px;">No active alert zones. Tap 🚨 in the top bar and place 4 dots on the map.</div>
+          <div class="alert-toggles">
+            <label class="alert-toggle-card">
+              <input type="checkbox" id="toggleCpaAlerts" checked />
+              <span><strong>CPA Alerts</strong><small>Conflict list, badge &amp; floating pill</small></span>
+            </label>
+            <label class="alert-toggle-card">
+              <input type="checkbox" id="toggleTcasVectors" checked />
+              <span><strong>TCAS Map Overlays</strong><small>Conflict lines, tags &amp; 5 NM rings</small></span>
+            </label>
+          </div>
+          <div class="atc-section-title">TCAS / CPA Traffic Conflicts (&lt; 3 NM / 1,000 ft within 2 min)</div>
+          <div id="cpaList" class="alerts-grid" style="margin-bottom:14px;"></div>
+          <div class="atc-section-title">Watchlist &amp; Squawk Rules</div>
+          <div class="watch-row">
+            <input id="watchInput" type="text" placeholder="Callsign, tail, ICAO hex, type (C17), or squawk (7700)…" />
+            <button class="btn small primary" id="btnAddWatch">Add</button>
+          </div>
+          <div id="watchList" class="watch-chips"></div>
+          <div class="atc-section-title">Geofence Zones</div>
+          <div id="zoneList" class="zones-list"></div>
+          <div class="atc-section-title">Voice Cueing &amp; Dark Contact Correlation</div>
+          <div class="dark-panel">
+            <textarea id="voiceTranscriptInput" rows="2" placeholder='Paste callsigns (e.g. UAL123, SKW401) or JSON [{"callsign":"RCH412","freq":"125.70","text":"climbing"}]'></textarea>
+            <div style="display:flex;gap:8px;margin-top:6px;">
+              <button class="btn small primary" id="btnCorrelateVoice">Correlate vs Live ADS-B</button>
+              <button class="btn small" id="btnClearDark">Clear</button>
+            </div>
+            <div id="darkContactList" class="alerts-grid" style="margin-top:8px;"></div>
+          </div>
+          <div class="atc-section-title">Recent Triggers</div>
+          <div id="alertList" class="alerts-grid"></div>
+        </div>
+      </section>
+
+      <!-- Weather / Live Predicted Radar + METAR View -->
+      <section id="viewWeather" class="view">
+        <div class="panel-pad">
+          <div class="section-head">
+            <h2>Live &amp; Predicted Weather Radar</h2>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button class="btn small primary" id="btnWxPlay">Pause</button>
+              <span id="wxTimestamp" class="pill">Loading radar…</span>
+            </div>
+          </div>
+          <div class="wx-map-wrap">
+            <div id="wxMap"></div>
+            <div class="wx-scrubber">
+              <input type="range" id="wxSlider" min="0" max="0" value="0" />
+              <span id="wxTag" class="wx-tag">NOW</span>
+            </div>
+          </div>
+
+          <div class="section-head" style="margin-top:16px;">
+            <h2>METAR Station Lookup</h2>
+          </div>
+          <form id="metarForm" class="metar-form">
+            <input id="metarIcao" type="text" maxlength="4" placeholder="ICAO (e.g. KSMF, KLHM, KSFO)" />
+            <button type="submit" class="btn primary">Fetch METAR</button>
+          </form>
+          <div id="metarResult" class="metar-card">Enter a 4-letter ICAO station code above.</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom / Tab Navigation -->
+    <nav class="tabbar" aria-label="Primary navigation">
+      <button class="tab active" data-tab="radar">Radar</button>
+      <button class="tab" data-tab="list">List</button>
+      <button class="tab" data-tab="alerts">Alerts <span id="alertBadge" class="badge hidden">0</span></button>
+      <button class="tab" data-tab="weather">Weather</button>
+    </nav>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="./services/config.js"></script>
+  <script src="./services/enrichment.js"></script>
+  <script src="./services/openaip.js"></script>
+  <script src="./services/weather.js"></script>
+  <script src="./services/comms.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
